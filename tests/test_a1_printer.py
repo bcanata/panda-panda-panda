@@ -1,0 +1,145 @@
+"""Printer profile tests: Bambu Lab A1 (single nozzle, AMS lite) alongside the P2S and H2D."""
+
+from __future__ import annotations
+
+import json
+import sys
+import zipfile
+from pathlib import Path
+from typing import Any, Dict
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = REPO_ROOT / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import bambu_3mf_pack  # noqa: E402
+import bambu_cad_preview  # noqa: E402
+import bambu_printers  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_printer_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(bambu_printers.PRINTER_ENV_VAR, raising=False)
+
+
+def _box_stl(path: Path, dx: float, dy: float, dz: float) -> Path:
+    hx, hy = dx / 2.0, dy / 2.0
+    v = [
+        (-hx, -hy, 0.0), (hx, -hy, 0.0), (hx, hy, 0.0), (-hx, hy, 0.0),
+        (-hx, -hy, dz), (hx, -hy, dz), (hx, hy, dz), (-hx, hy, dz),
+    ]
+    tris = [
+        (0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), (0, 1, 5), (0, 5, 4),
+        (2, 3, 7), (2, 7, 6), (0, 4, 7), (0, 7, 3), (1, 2, 6), (1, 6, 5),
+    ]
+    lines = ["solid box"]
+    for tri in tris:
+        lines += ["  facet normal 0 0 1", "    outer loop"]
+        lines += [f"      vertex {v[i][0]:.4f} {v[i][1]:.4f} {v[i][2]:.4f}" for i in tri]
+        lines += ["    endloop", "  endfacet"]
+    lines.append("endsolid box")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def _manifest(tmp_path: Path, **extra: Any) -> Path:
+    stl = _box_stl(tmp_path / "part.stl", 40.0, 30.0, 4.0)
+    objects = [{"name": "part1", "parts": [{"name": "part1", "source": stl.name, "extruder": 1}]}]
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps({"plate_name": "a1 plate", "objects": objects, **extra}), encoding="utf-8")
+    return path
+
+
+def _project(path: Path) -> Dict[str, Any]:
+    with zipfile.ZipFile(path, "r") as zf:
+        return json.loads(zf.read("Metadata/project_settings.config"))
+
+
+def test_a1_registry_lookup() -> None:
+    a1 = bambu_printers.get_printer("a1")
+    assert bambu_printers.get_printer("N2S") is a1
+    assert bambu_printers.get_printer("Bambu Lab A1") is a1
+    assert bambu_printers.printer_from_model("Bambu Lab A1 0.4 nozzle") is a1
+    assert bambu_printers.printer_from_model("Bambu Lab A1 mini") is None  # different machine
+    assert not a1.is_multi_nozzle and a1.max_filaments == 4
+    assert bambu_printers.reach(a1) == {"x_min": 0.0, "x_max": 256.0, "y_min": 0.0, "y_max": 256.0, "z_max": 256.0}
+    assert bambu_printers.template_path(a1).is_file()
+    # P2S presets map onto the A1 preset with the same layer height.
+    assert bambu_printers.translate_preset("0.20mm Standard @BBL P2S", a1) == "0.20mm Standard @BBL A1"
+    assert bambu_printers.translate_preset("0.24mm Standard @BBL P2S", a1) == "0.24mm Draft @BBL A1"
+
+
+def test_a1_template_matches_p2s_key_set() -> None:
+    a1 = json.loads(bambu_printers.template_path(bambu_printers.get_printer("a1")).read_text(encoding="utf-8"))
+    p2s = json.loads(bambu_printers.template_path(bambu_printers.get_printer("p2s")).read_text(encoding="utf-8"))
+    overrides = a1.pop(bambu_printers.PRESET_OVERRIDES_KEY)
+    a1.pop("filament_dev_value_count", None)
+    assert set(a1) == set(p2s)
+    assert a1["printer_model"] == "Bambu Lab A1"
+    assert a1["printer_settings_id"] == "Bambu Lab A1 0.4 nozzle"
+    assert a1["filament_settings_id"] == ["Bambu PLA Basic @BBL A1"] * 4
+    assert a1["flush_multiplier"] == "0.80"  # scalar, like every single-nozzle project
+    assert set(overrides) == bambu_printers.get_printer("a1").presets - {"0.20mm Standard @BBL A1"}
+
+
+@pytest.mark.parametrize("mode,preset", [("hueforge", "0.08mm High Quality @BBL A1"), ("functional", "0.24mm Draft @BBL A1")])
+def test_a1_pack_and_audit(tmp_path: Path, mode: str, preset: str) -> None:
+    out = tmp_path / "a1.3mf"
+    res = bambu_3mf_pack.pack_from_manifest(_manifest(tmp_path), out, printer="a1", mode=mode)
+    assert res["printer"] == "a1" and res["preset"] == preset
+    assert res["filament_map_mode"] is None
+
+    proj = _project(out)
+    assert bambu_printers.PRESET_OVERRIDES_KEY not in proj
+    assert proj["printer_model"] == "Bambu Lab A1"
+    assert proj["print_settings_id"] == proj["inherits"] == preset
+    assert proj["flush_multiplier"] == "0.80"
+
+    audit = bambu_3mf_pack.audit_3mf(out)
+    assert audit["verdict"] == "PROCEED", audit["errors"]
+    assert audit["printer"] == "a1"
+    assert (audit["objects"][0]["x_min"], audit["objects"][0]["x_max"]) == (108.0, 148.0)
+
+
+def test_a1_selected_by_env_and_manifest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    res = bambu_3mf_pack.pack_from_manifest(_manifest(tmp_path, printer="a1"), tmp_path / "m.3mf")
+    assert res["printer"] == "a1"
+    monkeypatch.setenv(bambu_printers.PRINTER_ENV_VAR, "a1")
+    assert bambu_3mf_pack.pack_from_manifest(_manifest(tmp_path), tmp_path / "e.3mf")["printer"] == "a1"
+    assert bambu_cad_preview.bambu_printers.resolve_printer().key == "a1"
+
+
+def _a1_raw_status(state: int = 3) -> Dict[str, Any]:
+    """AMS lite on an A1: every loaded tray reports state=3, including RFID-read Bambu spools."""
+    trays = [
+        {"id": str(i), "tray_color": "FFFFFFFF", "tray_type": "PLA", "tray_sub_brands": "PLA Basic", "state": state, "remain": 100, "tray_weight": "1000"}
+        for i in range(4)
+    ]
+    return {
+        "state": "FINISH",
+        "print_error": 0,
+        "printer": {"name": "", "model": "N2S", "host": "printer.local"},
+        "job": {},
+        "temperatures": {"bed_temper": 25.0, "nozzle_temper": 25.0},
+        "ams": {"ams": {"ams": [{"id": "0", "tray": trays}], "tray_exist_bits": "f", "tray_is_bbl_bits": "f"}},
+    }
+
+
+def test_ams_lite_rfid_spools_are_ready_despite_state_3() -> None:
+    import bambu_preflight
+
+    norm = bambu_preflight.normalize_printer_status(_a1_raw_status())
+    assert norm["printer"]["profile"] == "a1"
+    assert all(s["present"] and s["rfid_verified"] for s in norm["ams_slots"])
+    assert not any(s["needs_manual_assignment"] for s in norm["ams_slots"])
+
+    # A seated spool without RFID is still caught.
+    raw = _a1_raw_status()
+    raw["ams"]["ams"]["tray_is_bbl_bits"] = "d"  # bit 1 (A2) clear
+    raw["ams"]["ams"]["ams"][0]["tray"][1] = {"id": "1", "state": 3}
+    norm = bambu_preflight.normalize_printer_status(raw)
+    assert norm["ams_slots"][1]["needs_manual_assignment"] is True
+    assert norm["ams_slots"][0]["needs_manual_assignment"] is False

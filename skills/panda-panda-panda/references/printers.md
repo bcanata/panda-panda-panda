@@ -1,4 +1,4 @@
-# Printer Profiles: P2S and H2D
+# Printer Profiles: P2S, H2D and A1
 
 Every script takes the target printer from `--printer`, then the plate manifest's `"printer"` key, then `$PANDA_PRINTER`, then defaults to `p2s`. `bambu_printers.py` prints the profiles the scripts use:
 
@@ -17,6 +17,10 @@ python3 "$SCRIPTS_ROOT/bambu_printers.py" --printer h2d
 | Template | `data/bambu_p2s_project_settings_template.json` | `data/bambu_h2d_project_settings_template.json` |
 
 A packed `.3mf` records its printer, so `audit`, `bambu_cad_preview.py inspect`, and `bambu_slice_gate.py` read it from the file. Only `pack` and `bambu_preflight.py status` need to be told (and `status` detects it when the printer announces its model on the LAN).
+
+## A1 (`a1`)
+
+Single nozzle, AMS lite with 4 slots, `256 x 256 x 256 mm`, so every P2S rule applies; only the presets differ (`0.08mm Extra Fine`, `0.08mm High Quality`, `0.12mm Fine`, `0.12mm High Quality`, `0.16mm High Quality`, `0.16mm Optimal`, `0.20mm Standard`, `0.20mm Strength`, `0.24mm Draft`, `0.28mm Extra Draft`, all `@BBL A1`). HueForge mode defaults to `0.08mm High Quality @BBL A1`, art/functional to `0.24mm Draft @BBL A1`. The template uses the Textured PEI Plate with the Prime Tower at the back-left (`X 15, Y 206`). The AMS lite reports `state=3` for every loaded tray: an RFID-identified spool counts as ready, a seated non-RFID spool still needs manual assignment in the Device tab. The A1 mini (`N1`) is a different machine and is not supported.
 
 ## H2D rules
 

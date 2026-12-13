@@ -18,7 +18,7 @@ Here is a real example we one-shotted using this skill: a 4-spool HueForge ("oil
   <img src="assets/boop-clicker-demo.gif" alt="One-shotted Miso Boop for Good Luck 3D-printed clicker plaque demo" width="360" />
 </p>
 
-Built on a Bambu Lab P2S + AMS 2 Pro (`0.4 mm` nozzle), with a printer profile for the dual-nozzle Bambu Lab H2D (see [Printer support](#printer-support)). All core scripts under `scripts/` run on Python 3.9+ stdlib with zero pip dependencies.
+Built on a Bambu Lab P2S + AMS 2 Pro (`0.4 mm` nozzle), with printer profiles for the dual-nozzle Bambu Lab H2D and the Bambu Lab A1 + AMS lite (see [Printer support](#printer-support)). All core scripts under `scripts/` run on Python 3.9+ stdlib with zero pip dependencies.
 
 ## How the pipeline works
 
@@ -121,7 +121,7 @@ python3 scripts/bambu_hardware.py suggest --topic cars
 
 | Dependency | Purpose | Where to get it |
 |---|---|---|
-| Bambu Lab Printer + AMS | Tested on Bambu Lab P2S + AMS 2 Pro (`0.4 mm` nozzle); H2D profile included (`--printer h2d`); adaptable to X1, P1, and A1 | [bambulab.com](https://bambulab.com) |
+| Bambu Lab Printer + AMS | Tested on Bambu Lab P2S + AMS 2 Pro (`0.4 mm` nozzle); H2D (`--printer h2d`) and A1 (`--printer a1`) profiles included; adaptable to X1 and P1 | [bambulab.com](https://bambulab.com) |
 | Bambu CLI (from Printing Press) | Local LAN MQTT/FTPS printer telemetry, live AMS slot colors and grams, and runway checks | [mvanhorn/printing-press-library](https://github.com/mvanhorn/printing-press-library) (`bambu` / `bambu-pp-cli`) |
 | Bambu Studio | Desktop slicer and headless CLI (`--slice 0 --export-3mf`) | [bambulab.com/en/download/studio](https://bambulab.com/en/download/studio) |
 | Python 3.9+ | Runs all core scripts (`scripts/bambu_*.py`) with zero pip dependencies | System Python or Homebrew |
@@ -206,6 +206,11 @@ The scripts default to the P2S. Pick another printer with `--printer`, a `"print
 |---|---|---|---|---|---|
 | Bambu Lab P2S | `p2s` (default) | `256 x 256 x 256 mm` | 1 | 4 | Print-tested |
 | Bambu Lab H2D | `h2d` | `350 x 320 x 325 mm` | 2 | 8 (two AMS units) | Unit-tested; not yet verified on a physical H2D |
+| Bambu Lab A1 | `a1` | `256 x 256 x 256 mm` | 1 | 4 (AMS lite) | Unit-tested; CLI-sliced zero-warning and runway-checked against a live A1 |
+
+### Bambu Lab A1 (AMS lite)
+
+The A1 is a single-nozzle bed-slinger with the same `256 mm` cube as the P2S, so the P2S workflow applies unchanged with `export PANDA_PRINTER=a1` (or `--printer a1`). HueForge mode defaults to `0.08mm High Quality @BBL A1` and art/functional to `0.24mm Draft @BBL A1`; P2S presets in a manifest are mapped to the A1 preset at the same layer height. The template (`data/bambu_a1_project_settings_template.json`) uses the Textured PEI Plate and parks the Prime Tower at the back-left (`X 15, Y 206`), clear of the default object position. The AMS lite reports `state=3` for every loaded tray, so `bambu_preflight.py` treats an RFID-identified spool as ready regardless of state; seated non-RFID spools are still flagged for manual assignment.
 
 ### Bambu Lab H2D (dual nozzle)
 
@@ -376,7 +381,8 @@ panda-panda-panda/
 ├── requirements-cad.txt                        # Optional Python 3D CAD authoring deps
 ├── data/
 │   ├── bambu_p2s_project_settings_template.json
-│   └── bambu_h2d_project_settings_template.json
+│   ├── bambu_h2d_project_settings_template.json
+│   └── bambu_a1_project_settings_template.json
 ├── scripts/                                    # Pure Python 3.9+ stdlib (zero pip deps)
 │   ├── bambu_preflight.py                      # doctor, live AMS status + missed-RFID decoding, runway
 │   ├── bambu_3mf_pack.py                       # .3mf packager (auto-brim, modes, pause-z), paint remapper, auditor
@@ -387,7 +393,7 @@ panda-panda-panda/
 │   ├── bambu_viewer.py                         # offline localhost WebGL2 3D viewer (AMS colors, cut slider, finding pins)
 │   ├── bambu_guide.py                          # post-print animated GIF & inline HTML assembly/disconnect guide generator
 │   ├── bambu_hardware.py                       # maker hardware catalog, local drawer inventory, CAD pocket specs, build suggester
-│   └── bambu_printers.py                       # printer profiles (P2S, H2D): plate, nozzle reach, presets, templates
+│   └── bambu_printers.py                       # printer profiles (P2S, H2D, A1): plate, nozzle reach, presets, templates
 ├── tools/
 │   └── build_printer_template.py               # maintainer tool: regenerate a printer template from Bambu Studio presets
 ├── cad_lib/                                    # Optional composable manifold3d CAD primitives (requirements-cad.txt)
@@ -414,6 +420,7 @@ panda-panda-panda/
     ├── test_bambu_tools.py
     ├── test_cad_lib.py
     ├── test_h2d_printer.py
+    ├── test_a1_printer.py
     └── test_repo_hygiene.py
 ```
 

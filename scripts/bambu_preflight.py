@@ -31,14 +31,17 @@ DEFAULT_BAMBU_STUDIO_BIN = Path("/Applications/BambuStudio.app/Contents/MacOS/Ba
 ACTIVE_TRAY_STATES = frozenset({11, 27})  # 11=idle loaded RFID/ready, 27=currently active in extruder
 
 
-def _tray_ready(state: int, tray_type: str, rfid_verified: bool, present: bool) -> bool:
-    """A tray is ready when its state says so, or when a seated RFID-identified spool reports its material.
+def _tray_ready(state: int, tray_type: str, rfid_verified: bool, present: bool, ams_type: Optional[str]) -> bool:
+    """A tray is ready when its state says so, or (AMS lite only) when a seated RFID-identified spool reports its material.
 
-    The AMS lite (A1) reports state=3 for every loaded tray, including RFID-read Bambu spools, so the
-    state alone cannot tell a ready spool from an unassigned one there. The RFID fallback requires the
-    tray to be present, so spool metadata the printer keeps for an emptied slot never counts as ready.
+    An A1 with an AMS lite was observed reporting state=3 for loaded, RFID-read Bambu spools, so the state alone
+    cannot tell a ready spool from an unassigned one there. The fallback is limited to AMS lite units, so other
+    AMS types keep the strict state check, and requires the tray to be present, so spool metadata the printer
+    keeps for an emptied slot never counts as ready. Non-RFID spools on an AMS lite are not covered by it.
     """
-    return state in ACTIVE_TRAY_STATES or bool(present and tray_type and rfid_verified)
+    if state in ACTIVE_TRAY_STATES:
+        return True
+    return ams_type == "ams_lite" and bool(present and tray_type and rfid_verified)
 DEFAULT_SPOOL_WEIGHT_G = 1000.0
 # AMS unit `info` bitfield (hex string): bits 0-3 = unit type, bits 8-11 = extruder the unit feeds (0xE = none).
 AMS_TYPE_NAMES = {1: "ams", 2: "ams_lite", 3: "ams_2_pro", 4: "ams_ht"}
@@ -214,7 +217,7 @@ def normalize_printer_status(raw: Dict[str, Any], printer: Optional[str] = None)
             present = bool(exist_mask & bit) if exist_mask is not None else (state in ACTIVE_TRAY_STATES or bool(tray_type))
             rfid_verified = bool(bbl_mask & bit) if bbl_mask is not None else (not remain_unknown and bool(tray_type))
             rfid_read_done = bool(read_done_mask & bit) if read_done_mask is not None else None
-            needs_manual_assignment = bool(present and not (tray_type and _tray_ready(state, tray_type, rfid_verified, present)))
+            needs_manual_assignment = bool(present and not (tray_type and _tray_ready(state, tray_type, rfid_verified, present, unit_info["type"])))
             unit_slots.append(slot_num)
             slots.append(
                 {
@@ -222,6 +225,7 @@ def normalize_printer_status(raw: Dict[str, Any], printer: Optional[str] = None)
                     "label": label,
                     "ams_id": ams_id,
                     "tray_id": tray_id,
+                    "ams_type": unit_info["type"],
                     "nozzle": nozzle.label if nozzle else None,
                     "extruder": nozzle.extruder if nozzle else None,
                     "hex": _normalize_hex_color(tray.get("tray_color")),
@@ -471,7 +475,9 @@ def evaluate_runway(
             checks.append({"slot": slot, "required_g": needed, "buffered_g": buffered, "status": "BLOCKED", "reason": msg})
             continue
 
-        if not _tray_ready(state, str(info.get("type") or ""), bool(info.get("rfid_verified")), bool(info.get("present"))):
+        if not _tray_ready(
+            state, str(info.get("type") or ""), bool(info.get("rfid_verified")), bool(info.get("present")), info.get("ams_type")
+        ):
             msg = f"Slot {name} state={state} is not loaded/ready (expected 11 or 27)."
             blockers.append(msg)
             checks.append({"slot": slot, "required_g": needed, "buffered_g": buffered, "status": "BLOCKED", "reason": msg})

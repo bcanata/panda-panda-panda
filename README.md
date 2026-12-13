@@ -206,11 +206,11 @@ The scripts default to the P2S. Pick another printer with `--printer`, a `"print
 |---|---|---|---|---|---|
 | Bambu Lab P2S | `p2s` (default) | `256 x 256 x 256 mm` | 1 | 4 | Print-tested |
 | Bambu Lab H2D | `h2d` | `350 x 320 x 325 mm` | 2 | 8 (two AMS units) | Unit-tested; not yet verified on a physical H2D |
-| Bambu Lab A1 | `a1` | `256 x 256 x 256 mm` | 1 | 4 (AMS lite) | Unit-tested; CLI-sliced zero-warning and runway-checked against a live A1 |
+| Bambu Lab A1 | `a1` | `256 x 256 x 256 mm` | 1 | 4 (AMS lite) | Unit-tested; CLI-sliced zero-warning and runway-checked against a live A1 (RFID spools) |
 
 ### Bambu Lab A1 (AMS lite)
 
-The A1 is a single-nozzle bed-slinger with the same `256 mm` cube as the P2S, so the P2S workflow applies unchanged with `export PANDA_PRINTER=a1` (or `--printer a1`). HueForge mode defaults to `0.08mm High Quality @BBL A1` and art/functional to `0.24mm Draft @BBL A1`; P2S presets in a manifest are mapped to the A1 preset at the same layer height. The template (`data/bambu_a1_project_settings_template.json`) uses the Textured PEI Plate and parks the Prime Tower at the back-left (`X 15, Y 206`), clear of the default object position. The AMS lite reports `state=3` for every loaded tray, so `bambu_preflight.py` treats an RFID-identified spool as ready regardless of state; seated non-RFID spools are still flagged for manual assignment.
+The A1 is a single-nozzle bed-slinger with the same `256 mm` cube as the P2S, so the P2S workflow applies unchanged with `export PANDA_PRINTER=a1` (or `--printer a1`). HueForge mode defaults to `0.08mm High Quality @BBL A1` and art/functional to `0.24mm Draft @BBL A1`; P2S presets in a manifest are mapped to the A1 preset at the same layer height. The template (`data/bambu_a1_project_settings_template.json`) uses the Textured PEI Plate and parks the Prime Tower at the back-left (`X 15, Y 206`), clear of the default object position. An A1 with an AMS lite was observed reporting `state=3` for loaded, RFID-read Bambu spools, so on AMS lite units only, `bambu_preflight.py` treats a seated RFID-identified spool as ready regardless of state. Known limitation: a non-RFID spool on the AMS lite is still flagged for manual assignment even after it is assigned in the Device tab, because its telemetry has not been verified yet. The template was generated from Bambu Studio 02.09.02.65's profiles. LAN auto-detection uses the `N2S` model code, which has not been confirmed on hardware (the tested A1 reported no model); set `PANDA_PRINTER=a1` or pass `--printer a1`.
 
 ### Bambu Lab H2D (dual nozzle)
 

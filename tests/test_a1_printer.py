@@ -113,7 +113,7 @@ def test_a1_selected_by_env_and_manifest(tmp_path: Path, monkeypatch: pytest.Mon
 
 
 def _a1_raw_status(state: int = 3) -> Dict[str, Any]:
-    """AMS lite on an A1: every loaded tray reports state=3, including RFID-read Bambu spools."""
+    """AMS lite on an A1, as observed on one printer: loaded RFID-read Bambu spools report state=3."""
     trays = [
         {"id": str(i), "tray_color": "FFFFFFFF", "tray_type": "PLA", "tray_sub_brands": "PLA Basic", "state": state, "remain": 100, "tray_weight": "1000"}
         for i in range(4)
@@ -124,7 +124,7 @@ def _a1_raw_status(state: int = 3) -> Dict[str, Any]:
         "printer": {"name": "", "model": "N2S", "host": "printer.local"},
         "job": {},
         "temperatures": {"bed_temper": 25.0, "nozzle_temper": 25.0},
-        "ams": {"ams": {"ams": [{"id": "0", "tray": trays}], "tray_exist_bits": "f", "tray_is_bbl_bits": "f"}},
+        "ams": {"ams": {"ams": [{"id": "0", "info": "2002", "tray": trays}], "tray_exist_bits": "f", "tray_is_bbl_bits": "f"}},  # type 2 = AMS lite
     }
 
 
@@ -133,6 +133,7 @@ def test_ams_lite_rfid_spools_are_ready_despite_state_3() -> None:
 
     norm = bambu_preflight.normalize_printer_status(_a1_raw_status())
     assert norm["printer"]["profile"] == "a1"
+    assert norm["ams_units"][0]["type"] == "ams_lite" and norm["ams_slots"][0]["ams_type"] == "ams_lite"
     assert all(s["present"] and s["rfid_verified"] for s in norm["ams_slots"])
     assert not any(s["needs_manual_assignment"] for s in norm["ams_slots"])
 
@@ -176,3 +177,22 @@ def test_rfid_metadata_left_on_an_empty_tray_does_not_pass_runway() -> None:
     runway = bambu_preflight.evaluate_runway({2: 6.0}, norm)
     assert runway["verdict"] == "BLOCKED"
     assert runway["checks"][0]["status"] == "BLOCKED"
+
+
+def test_rfid_fallback_is_limited_to_ams_lite() -> None:
+    import bambu_preflight
+
+    # The same telemetry from a non-lite AMS (AMS 2 Pro, type 3) keeps the strict state check.
+    raw = _a1_raw_status()
+    raw["ams"]["ams"]["ams"][0]["info"] = "2003"
+    norm = bambu_preflight.normalize_printer_status(raw)
+    assert norm["ams_slots"][0]["ams_type"] == "ams_2_pro"
+    assert all(s["needs_manual_assignment"] for s in norm["ams_slots"])
+    assert bambu_preflight.evaluate_runway({1: 10.0}, norm)["verdict"] == "BLOCKED"
+
+    # Runway input without an AMS type (older status files) also keeps the strict check.
+    lite = bambu_preflight.normalize_printer_status(_a1_raw_status())
+    for slot in lite["ams_slots"]:
+        slot.pop("ams_type")
+        slot["needs_manual_assignment"] = False
+    assert bambu_preflight.evaluate_runway({1: 10.0}, lite)["verdict"] == "BLOCKED"

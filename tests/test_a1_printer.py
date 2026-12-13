@@ -158,7 +158,8 @@ def test_ams_lite_assigned_non_rfid_spools_are_ready_with_unknown_grams() -> Non
 def test_ams_lite_rfid_spool_keeps_measured_grams() -> None:
     import bambu_preflight
 
-    # Synthetic: an RFID-read spool reports its tag and weight (not yet observed on an A1).
+    # Synthetic: an RFID-read spool reports its tag and weight (not yet observed on an A1; A1 firmware
+    # 01.06.10.33+ reports remaining filament when AMS remaining-capacity calibration is on).
     raw = _a1_raw_status()
     raw["ams"]["ams"]["ams"][0]["tray"][0].update(
         {"tag_uid": "A1B2C3D4E5F60708", "tray_uuid": "0123456789ABCDEF0123456789ABCDEF", "tray_weight": "1000", "remain": 80}
@@ -214,3 +215,34 @@ def test_assignment_fallback_is_limited_to_ams_lite() -> None:
     for slot in lite["ams_slots"]:
         slot.pop("ams_type")
     assert bambu_preflight.evaluate_runway({1: 10.0}, lite)["verdict"] == "BLOCKED"
+
+
+def test_ams_lite_tray_without_a_state_field_is_ready() -> None:
+    import bambu_preflight
+
+    # Another A1 capture reports no `state` for its hand-assigned trays; readiness must not hinge on state=3.
+    raw = _a1_raw_status()
+    for tray in raw["ams"]["ams"]["ams"][0]["tray"]:
+        tray.pop("state")
+    norm = bambu_preflight.normalize_printer_status(raw)
+    assert not any(s["needs_manual_assignment"] for s in norm["ams_slots"])
+    assert bambu_preflight.evaluate_runway({1: 10.0}, norm)["verdict"] == "UNKNOWN_RUNWAY"
+
+
+def test_rfid_follows_tag_uid_not_the_bbl_bit_on_other_printers() -> None:
+    import bambu_preflight
+
+    # P2S-shaped AMS 2 Pro: an RFID spool next to a hand-assigned generic one. The printer sets the bbl bit for
+    # both, but only the RFID spool has a tag; the generic spool reports remain=-1 and tray_weight=0.
+    rfid = {"id": "0", "state": 11, "tray_type": "PLA", "tray_info_idx": "GFA01", "tray_color": "FFFFFFFF",
+            "remain": 41, "tray_weight": "1000", "tag_uid": "8A41A5A600000100"}
+    generic = {"id": "1", "state": 11, "tray_type": "PLA", "tray_info_idx": "GFL99", "tray_color": "000000FF",
+               "remain": -1, "tray_weight": "0", "tag_uid": "0000000000000000"}
+    raw = _a1_raw_status()
+    raw["printer"]["model"] = "N7"
+    raw["ams"]["ams"]["ams"] = [{"id": "0", "info": "1003", "tray": [rfid, generic]}]
+    raw["ams"]["ams"].update({"tray_exist_bits": "3", "tray_is_bbl_bits": "3", "tray_read_done_bits": "3"})
+    norm = bambu_preflight.normalize_printer_status(raw)
+    a1, a2 = norm["ams_slots"]
+    assert (a1["rfid_verified"], a1["remain_grams"], a1["needs_manual_assignment"]) == (True, 410.0, False)
+    assert (a2["rfid_verified"], a2["remain_unknown"], a2["needs_manual_assignment"]) == (False, True, False)

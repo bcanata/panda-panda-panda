@@ -34,21 +34,28 @@ ACTIVE_TRAY_STATES = frozenset({11, 27})  # 11=idle loaded RFID/ready, 27=curren
 def _tray_ready(state: int, tray_type: str, present: bool, ams_type: Optional[str]) -> bool:
     """A tray is ready when its state says so, or (AMS lite only) when a seated spool has a material assigned.
 
-    An A1 with an AMS lite was observed reporting state=3 for seated non-RFID spools that had been assigned a
-    material, and setting `tray_is_bbl_bits` for them too, so neither the state nor that bit tells an assigned
-    spool from an unassigned one there. The fallback is limited to AMS lite units, so other AMS types keep the
-    strict state check, and requires the tray to be present, so metadata the printer keeps for an emptied slot
-    never counts as ready.
+    A1s with an AMS lite were observed reporting state=3 (or no state at all) for seated non-RFID spools that had
+    been assigned a material, so the state cannot tell an assigned spool from an unassigned one there. Bambu Studio
+    likewise treats a tray as ready once it has a color and a material type, without consulting `state`
+    (DevAmsTray::is_tray_info_ready). The fallback is limited to AMS lite units, so other AMS types keep the strict
+    state check, and requires the tray to be present, so metadata the printer keeps for an emptied slot never
+    counts as ready.
     """
     if state in ACTIVE_TRAY_STATES:
         return True
     return ams_type == "ams_lite" and bool(present and tray_type)
 
 
-def _tag_fields_zero(tray: Mapping[str, Any]) -> bool:
-    """True when the tray reports RFID tag fields and every one is all zeros (no tag was read)."""
-    values = [str(tray[k]).strip() for k in ("tag_uid", "tray_uuid") if k in tray]
-    return bool(values) and all(v and set(v) == {"0"} for v in values)
+def _no_rfid_tag(tray: Mapping[str, Any]) -> bool:
+    """True when the tray reports a `tag_uid` and it is empty or all zeros (no RFID tag was read).
+
+    Bambu Studio identifies a Bambu (RFID) spool by a non-zero `tag_uid` (DevFilaSystem::IsBBL_Filament).
+    `tray_is_bbl_bits` is not equivalent: printers set it for hand-assigned generic spools too.
+    """
+    if "tag_uid" not in tray:
+        return False
+    tag = str(tray.get("tag_uid") or "").strip()
+    return not tag or set(tag) == {"0"}
 
 
 DEFAULT_SPOOL_WEIGHT_G = 1000.0
@@ -215,14 +222,15 @@ def normalize_printer_status(raw: Dict[str, Any], printer: Optional[str] = None)
             state = _safe_int(tray.get("state"), 0)
             tray_type = str(tray.get("tray_type") or "").strip()
             remain_pct = _safe_int(tray.get("remain"), -1)
-            no_tag = _tag_fields_zero(tray)
+            no_tag = _no_rfid_tag(tray)
             weight_g = _safe_float(tray.get("tray_weight"), DEFAULT_SPOOL_WEIGHT_G)
             weight_unknown = "tray_weight" in tray and weight_g <= 0
             if weight_g <= 0:
                 weight_g = DEFAULT_SPOOL_WEIGHT_G
-            # Without a read tag or a spool weight, `remain` is a placeholder (an A1 reports 100% for every
-            # hand-assigned spool), so grams are unknown rather than a guess from the 1000 g default.
-            remain_unknown = remain_pct < 0 or no_tag or weight_unknown
+            # A reported spool weight of 0 means no remaining grams can be derived (Bambu Studio's
+            # get_filament_remain_weight returns nothing for it); an A1 sends remain=100 with it for every
+            # hand-assigned spool, which the 1000 g default would otherwise turn into a full spool.
+            remain_unknown = remain_pct < 0 or weight_unknown
             remain_grams: Optional[float] = (
                 None if remain_unknown else round(weight_g * float(remain_pct) / 100.0, 1)
             )

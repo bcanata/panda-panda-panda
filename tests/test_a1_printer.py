@@ -143,3 +143,36 @@ def test_ams_lite_rfid_spools_are_ready_despite_state_3() -> None:
     norm = bambu_preflight.normalize_printer_status(raw)
     assert norm["ams_slots"][1]["needs_manual_assignment"] is True
     assert norm["ams_slots"][0]["needs_manual_assignment"] is False
+
+
+def test_ams_lite_runway_accepts_rfid_spools_and_blocks_unassigned_or_empty_slots() -> None:
+    import bambu_preflight
+
+    norm = bambu_preflight.normalize_printer_status(_a1_raw_status())
+    runway = bambu_preflight.evaluate_runway({1: 10.0, 2: 6.0}, norm)
+    assert runway["verdict"] == "PROCEED", runway["blockers"]
+    assert [c["status"] for c in runway["checks"]] == ["OK", "OK"]
+
+    # A2 seated without RFID still blocks the runway check.
+    raw = _a1_raw_status()
+    raw["ams"]["ams"]["tray_is_bbl_bits"] = "d"
+    raw["ams"]["ams"]["ams"][0]["tray"][1] = {"id": "1", "state": 3}
+    runway = bambu_preflight.evaluate_runway({1: 10.0, 2: 6.0}, bambu_preflight.normalize_printer_status(raw))
+    assert runway["verdict"] == "BLOCKED"
+    assert [c["status"] for c in runway["checks"]] == ["OK", "BLOCKED"]
+
+
+def test_rfid_metadata_left_on_an_empty_tray_does_not_pass_runway() -> None:
+    import bambu_preflight
+
+    # A2 emptied: its exist bit is cleared but the printer still reports the old spool's RFID metadata.
+    raw = _a1_raw_status()
+    raw["ams"]["ams"]["tray_exist_bits"] = "d"
+    raw["ams"]["ams"]["ams"][0]["tray"][1]["state"] = 0
+    norm = bambu_preflight.normalize_printer_status(raw)
+    a2 = norm["ams_slots"][1]
+    assert (a2["present"], a2["type"], a2["needs_manual_assignment"]) == (False, "PLA", False)
+
+    runway = bambu_preflight.evaluate_runway({2: 6.0}, norm)
+    assert runway["verdict"] == "BLOCKED"
+    assert runway["checks"][0]["status"] == "BLOCKED"
